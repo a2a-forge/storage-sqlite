@@ -1,0 +1,51 @@
+{
+    "name": "a2a-forge/storage-sqlite",
+    "description": "SQLite/PDO implementation of the A2A Forge CORE task-store contract (A2aForge\\Core\\TaskStoreInterface): durable, multi-process task persistence with atomic claiming, leases, append-only history and idempotent submission.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["a2a", "agent2agent", "sqlite", "task-store", "persistence"],
+    "authors": [
+        {
+            "name": "A2A Forge contributors"
+        }
+    ],
+    "require": {
+        "php": ">=8.3",
+        "ext-pdo": "*",
+        "ext-pdo_sqlite": "*",
+        "a2a-forge/core": "^1.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^12.5 || ^13.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "A2aForge\\Storage\\Sqlite\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "A2aForge\\Storage\\Sqlite\\Tests\\": "tests/"
+        }
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../..",
+            "options": {
+                "symlink": true,
+                "versions": {
+                    "a2a-forge/core": "1.0.0"
+                }
+            }
+        }
+    ],
+    "scripts": {
+        "test": "phpunit --colors=always"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
