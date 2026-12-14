@@ -139,6 +139,15 @@ vocabulary rules.
 - The optional `history()` convenience accessor (beyond
   `TaskStoreInterface`, mirroring CORE's `InMemoryTaskStore`) is provided
   for tests and diagnostics.
+- The optional `TaskEventCursorReaderInterface` capability (S0/G3) reads
+  persisted events by the per-task database sequence (`a2a_task_events.seq`):
+  `eventsAfter()` returns rehydrated events with database sequence strictly
+  greater than the supplied cursor (diagnostic rows skipped, cursor still
+  advanced past them), and `snapshotWithCursor()` returns the task record
+  with the latest database sequence from one read transaction. This is a
+  persistence-read capability, not a streaming implementation; the database
+  sequence is distinct from the per-execution sequence persisted inside
+  each event payload.
 
 ## What is deliberately not included
 

@@ -10,7 +10,10 @@ use A2aForge\Core\A2aTaskState;
 use A2aForge\Core\ExecutionEvent;
 use A2aForge\Core\ExecutionEventType;
 use A2aForge\Core\ExecutionResult;
+use A2aForge\Core\TaskEventCursorReaderInterface;
+use A2aForge\Core\TaskEventPage;
 use A2aForge\Core\TaskRecord;
+use A2aForge\Core\TaskSnapshot;
 use A2aForge\Core\TaskStoreInterface;
 use InvalidArgumentException;
 use Override;
@@ -51,12 +54,14 @@ use function str_contains;
  *    observe a zero-row update and retry. Without the CAS both workers would
  *    read the same row and both would believe they own the task.
  *
- * This public package implements only the CORE {@see TaskStoreInterface}
- * contract. Hosts that also need a host-specific run-state port (Mona's
+ * This public package implements the CORE {@see TaskStoreInterface}
+ * contract plus the optional {@see TaskEventCursorReaderInterface}
+ * database-sequence cursor capability (S0/G3); the latter stays
+ * opt-in so hosts feature-detect it instead of assuming it. Hosts that also need a host-specific run-state port (Mona's
  * AgentRunStateStore) compose or decorate this store on their side; that
  * port deliberately does not belong to the public package.
  */
-final class SqliteTaskStore implements TaskStoreInterface
+final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReaderInterface
 {
     private const BUSY_TIMEOUT_MS = 5_000;
 
@@ -419,6 +424,100 @@ final class SqliteTaskStore implements TaskStoreInterface
         $stringKeyed = array_intersect_key($map, array_flip($stringKeys));
 
         return $stringKeyed;
+    }
+
+    /**
+     * S0/G3 cursor read over the persisted history. The database
+     * sequence is the `seq` column (per-task, gap-free, assigned in
+     * appendEventRow's transaction); it is selected explicitly here
+     * because history() deliberately does not expose it. At most
+     * `limit` rows are examined, diagnostic rows included; the page
+     * cursor is the last examined row's `seq`.
+     *
+     * @throws A2aError
+     * @throws InvalidArgumentException
+     */
+    #[Override]
+    public function eventsAfter(string $taskId, int $afterDatabaseSequence, int $limit): TaskEventPage
+    {
+        self::assertValidCursorRead($afterDatabaseSequence, $limit);
+
+        $record = $this->get($taskId);
+        $stmt   = $this->pdo()->prepare(
+            'SELECT seq, type, data FROM a2a_task_events
+             WHERE task_id = :task_id AND seq > :after ORDER BY seq ASC LIMIT :limit',
+        );
+        $stmt->bindValue('task_id', $taskId);
+        $stmt->bindValue('after', $afterDatabaseSequence, PDO::PARAM_INT);
+        $stmt->bindValue('limit', $limit, PDO::PARAM_INT);
+        $stmt->execute();
+
+        $events = [];
+        $cursor = $afterDatabaseSequence;
+
+        /** @var mixed $row */
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $cursor = (int) ($row['seq'] ?? $cursor);
+
+            /** @var mixed $decoded */
+            $decoded = is_string($row['data'] ?? null) ? json_decode($row['data'], true) : [];
+
+            $event = ExecutionEvent::fromPersistedRow(
+                $taskId,
+                $record->contextId,
+                is_string($row['type'] ?? null) ? $row['type'] : '',
+                is_array($decoded) ? $decoded : [],
+            );
+
+            if ($event !== null) {
+                $events[] = $event;
+            }
+        }
+
+        return new TaskEventPage($events, $cursor);
+    }
+
+    /**
+     * S0/G3 snapshot: record and latest database sequence are read in
+     * one transaction, so in WAL mode both come from the same read
+     * snapshot — an event appended concurrently either is fully
+     * visible in both or in neither, and is in any case reachable by
+     * a later eventsAfter() from the returned cursor. No write lock
+     * is taken: the deferred read transaction suffices.
+     *
+     * @throws A2aError
+     */
+    #[Override]
+    public function snapshotWithCursor(string $taskId): TaskSnapshot
+    {
+        return $this->transaction(function () use ($taskId): TaskSnapshot {
+            $record = $this->get($taskId);
+
+            $stmt = $this->pdo()->prepare(
+                'SELECT COALESCE(MAX(seq), 0) FROM a2a_task_events WHERE task_id = :task_id',
+            );
+            $stmt->execute(['task_id' => $taskId]);
+
+            return new TaskSnapshot($record, (int) $stmt->fetchColumn());
+        });
+    }
+
+    /**
+     * @throws InvalidArgumentException
+     */
+    private static function assertValidCursorRead(int $afterDatabaseSequence, int $limit): void
+    {
+        if ($limit < 1) {
+            throw new InvalidArgumentException('Cursor read limit must be at least 1.');
+        }
+
+        if ($afterDatabaseSequence < 0) {
+            throw new InvalidArgumentException('Cursor must be at least 0.');
+        }
     }
 
     /**
