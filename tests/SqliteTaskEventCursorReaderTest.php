@@ -321,6 +321,64 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
         self::assertSame(2, $page->databaseCursor);
     }
 
+    #[Test]
+    public function fileAndDataMessagePartsSurvivePersistedRoundTrip(): void
+    {
+        $parts = [
+            ['text' => 'see attachments'],
+            ['file' => ['bytes' => 'aGVsbG8=', 'mimeType' => 'text/plain', 'name' => 'hello.txt']],
+            ['data' => ['key' => 'value', 'count' => 3]],
+        ];
+
+        $this->store->appendEvent('t-1', new ExecutionEvent(
+            't-1',
+            'ctx-1',
+            ExecutionEventType::Message,
+            message: new A2aMessage('msg-1', 'ctx-1', $parts, 'agent'),
+            sequence: 1,
+        ));
+        $this->store->appendEvent('t-1', new ExecutionEvent(
+            't-1',
+            'ctx-1',
+            ExecutionEventType::ArtifactUpdate,
+            artifact: ['artifactId' => 'a-1', 'parts' => [['text' => 'chunk']]],
+            sequence: 2,
+            artifactAppend: true,
+        ));
+
+        $page = $this->store->eventsAfter('t-1', 0, 100);
+
+        self::assertSame($parts, $page->events[0]->message?->parts);
+        self::assertTrue($page->events[1]->artifactAppend);
+    }
+
+    #[Test]
+    public function snapshotAndCursorReadsDoNotHydrateFullHistory(): void
+    {
+        // Seed a history long enough that hydration would be visible.
+        for ($i = 1; $i <= 25; ++$i) {
+            $this->appendWorking($i);
+        }
+
+        // Control: the full-record read does hydrate history.
+        self::assertCount(25, $this->store->get('t-1')->history);
+
+        // The snapshot read must not: same state fields, empty history,
+        // correct cursor — history is served by eventsAfter().
+        $snapshot = $this->store->snapshotWithCursor('t-1');
+        self::assertSame([], $snapshot->task->history);
+        self::assertSame('t-1', $snapshot->task->taskId);
+        self::assertSame('ctx-1', $snapshot->task->contextId);
+        self::assertSame(25, $snapshot->databaseCursor);
+
+        // Cursor reads return the same logical events without the
+        // snapshot/read needing the hydrated record either.
+        $page = $this->store->eventsAfter('t-1', 20, 100);
+        self::assertSame([21, 22, 23, 24, 25], array_map(static fn (ExecutionEvent $e): int => $e->sequence, $page->events));
+        self::assertSame('ctx-1', $page->events[0]->contextId);
+        self::assertSame(25, $page->databaseCursor);
+    }
+
     private function appendWorking(int $sequence): void
     {
         $this->store->appendEvent('t-1', new ExecutionEvent(

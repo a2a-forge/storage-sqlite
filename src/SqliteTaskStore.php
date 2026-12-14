@@ -322,11 +322,20 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
         }
 
         if ($event->message !== null) {
-            $data['text'] = $event->message->plainText();
+            // Full message (all parts) for current readers; `text` kept so
+            // older readers that only recover plain text keep working.
+            $data['message'] = $event->message->toArray();
+            $data['text']    = $event->message->plainText();
         }
 
         if ($event->artifact !== null) {
             $data['artifact'] = $event->artifact;
+            if ($event->artifactAppend) {
+                $data['artifactAppend'] = true;
+            }
+            if ($event->artifactLastChunk !== null) {
+                $data['artifactLastChunk'] = $event->artifactLastChunk;
+            }
         }
 
         $this->appendEventRow($taskId, $event->type->value, $data);
@@ -442,8 +451,11 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
     {
         self::assertValidCursorRead($afterDatabaseSequence, $limit);
 
-        $record = $this->get($taskId);
-        $stmt   = $this->pdo()->prepare(
+        // Only the context id is needed to rehydrate events; fetching
+        // the full record here would hydrate the entire history on
+        // every poll (see toRecord()).
+        $contextId = $this->contextIdFor($taskId);
+        $stmt      = $this->pdo()->prepare(
             'SELECT seq, type, data FROM a2a_task_events
              WHERE task_id = :task_id AND seq > :after ORDER BY seq ASC LIMIT :limit',
         );
@@ -468,7 +480,7 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
 
             $event = ExecutionEvent::fromPersistedRow(
                 $taskId,
-                $record->contextId,
+                $contextId,
                 is_string($row['type'] ?? null) ? $row['type'] : '',
                 is_array($decoded) ? $decoded : [],
             );
@@ -495,7 +507,10 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
     public function snapshotWithCursor(string $taskId): TaskSnapshot
     {
         return $this->transaction(function () use ($taskId): TaskSnapshot {
-            $record = $this->get($taskId);
+            // Lightweight record: snapshot consumers need task state
+            // fields, not the full history (which cursor reads exist
+            // to serve incrementally). get() would hydrate it all.
+            $record = $this->lightweightRecord($taskId);
 
             $stmt = $this->pdo()->prepare(
                 'SELECT COALESCE(MAX(seq), 0) FROM a2a_task_events WHERE task_id = :task_id',
@@ -685,7 +700,7 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
      * PDO hands back mixed, so the narrowing happens once here instead of at
      * every call site.
      */
-    private function toRecord(mixed $row): ?TaskRecord
+    private function toRecord(mixed $row, bool $withHistory = true): ?TaskRecord
     {
         if (! is_array($row)) {
             return null;
@@ -700,7 +715,58 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
             return null;
         }
 
-        return TaskRecord::fromRow($cells)->with(history: $this->history($taskId));
+        $record = TaskRecord::fromRow($cells);
+
+        return $withHistory ? $record->with(history: $this->history($taskId)) : $record;
+    }
+
+    /**
+     * The task's context id without hydrating its record (and, with
+     * it, its full history). Cursor polling needs only this.
+     *
+     * @throws A2aError TASK_NOT_FOUND
+     */
+    private function contextIdFor(string $taskId): string
+    {
+        $stmt = $this->pdo()->prepare('SELECT context_id FROM a2a_tasks WHERE task_id = :task_id');
+        $stmt->execute(['task_id' => $taskId]);
+
+        /** @var mixed $contextId */
+        $contextId = $stmt->fetchColumn();
+
+        if (! is_string($contextId)) {
+            throw A2aError::taskNotFound($taskId);
+        }
+
+        return $contextId;
+    }
+
+    /**
+     * The task record without its history: every `a2a_tasks` column,
+     * no `a2a_task_events` hydration. Used by snapshot reads, whose
+     * consumers need state fields plus the cursor (history is served
+     * incrementally by eventsAfter()).
+     *
+     * @throws A2aError TASK_NOT_FOUND
+     */
+    private function lightweightRecord(string $taskId): TaskRecord
+    {
+        $stmt = $this->pdo()->prepare(sprintf(
+            'SELECT %s FROM a2a_tasks WHERE task_id = :task_id',
+            self::COLUMNS,
+        ));
+        $stmt->execute(['task_id' => $taskId]);
+
+        /** @var mixed $row */
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        $record = $this->toRecord($row, withHistory: false);
+
+        if ($record === null) {
+            throw A2aError::taskNotFound($taskId);
+        }
+
+        return $record;
     }
 
     private function leaseEnd(int $leaseSeconds): string
