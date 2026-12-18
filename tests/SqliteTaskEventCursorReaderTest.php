@@ -379,6 +379,41 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
         self::assertSame(25, $page->databaseCursor);
     }
 
+    /**
+     * Store spy that records every call to the history-hydrating get().
+     * Cursor paths (eventsAfter(), snapshotWithCursor()) must never call
+     * get() — they use contextIdFor() and lightweightRecord() instead.
+     */
+    #[Test]
+    public function eventsAfterNeverCallsHistoryHydratingGet(): void
+    {
+        $this->store->appendEvent('t-1', new ExecutionEvent(
+            't-1', 'ctx-1', ExecutionEventType::Working,
+            state: A2aTaskState::Working,
+        ));
+
+        $spy = new GetCallSpy($this->store);
+
+        $spy->eventsAfter('t-1', 0, 100);
+
+        self::assertSame([], $spy->getCalls, 'eventsAfter() must not hydrate full history via get()');
+    }
+
+    #[Test]
+    public function snapshotWithCursorNeverCallsHistoryHydratingGet(): void
+    {
+        $this->store->appendEvent('t-1', new ExecutionEvent(
+            't-1', 'ctx-1', ExecutionEventType::Working,
+            state: A2aTaskState::Working,
+        ));
+
+        $spy = new GetCallSpy($this->store);
+
+        $spy->snapshotWithCursor('t-1');
+
+        self::assertSame([], $spy->getCalls, 'snapshotWithCursor() must not hydrate full history via get()');
+    }
+
     private function appendWorking(int $sequence): void
     {
         $this->store->appendEvent('t-1', new ExecutionEvent(
@@ -388,5 +423,32 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
             state: A2aTaskState::Working,
             sequence: $sequence,
         ));
+    }
+}
+
+final class GetCallSpy
+{
+    /** @var list<string> */
+    public array $getCalls = [];
+
+    public function __construct(
+        private SqliteTaskStore $store,
+    ) {}
+
+    public function get(string $taskId): \A2aForge\Core\TaskRecord
+    {
+        $this->getCalls[] = $taskId;
+
+        return $this->store->get($taskId);
+    }
+
+    public function eventsAfter(string $taskId, int $afterDatabaseSequence, int $limit): \A2aForge\Core\TaskEventPage
+    {
+        return $this->store->eventsAfter($taskId, $afterDatabaseSequence, $limit);
+    }
+
+    public function snapshotWithCursor(string $taskId): \A2aForge\Core\TaskSnapshot
+    {
+        return $this->store->snapshotWithCursor($taskId);
     }
 }
