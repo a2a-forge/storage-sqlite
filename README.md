@@ -20,13 +20,13 @@ required — the store speaks PDO directly.
 
 ## Installation
 
-From Packagist (once published):
+From Packagist:
 
 ```bash
-composer require a2a-forge/storage-sqlite
+composer require a2a-forge/storage-sqlite:^1.0
 ```
 
-During monorepo development (this repository is not yet published), reference
+During monorepo development (before the 1.0.0 tag), reference
 the in-tree packages with path repositories:
 
 ```json
