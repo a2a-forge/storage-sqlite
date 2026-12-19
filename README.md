@@ -124,7 +124,7 @@ Compatibility guarantees, preserved from the originating implementation:
   when an older database is opened. No destructive migrations, no table or
   column renames.
 
-Existing databases created by the originating host application (Mona's
+Existing databases created by the originating host application (the host's
 `DevFlow\A2a` store) open unchanged — same tables, same columns, same state
 vocabulary rules.
 
@@ -151,7 +151,7 @@ vocabulary rules.
 
 ## What is deliberately not included
 
-- No host-specific run-state port (e.g. Mona's `AgentRunStateStore`):
+- No host-specific run-state port (e.g. a host's `AgentRunStateStore`):
   hosts compose or decorate this store on their side.
 - No connection pooling, migration CLI, or ORM integration.
 - No listener invocation: lifecycle notification and listener-failure

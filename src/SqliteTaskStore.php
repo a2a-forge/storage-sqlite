@@ -57,9 +57,10 @@ use function str_contains;
  * This public package implements the CORE {@see TaskStoreInterface}
  * contract plus the optional {@see TaskEventCursorReaderInterface}
  * database-sequence cursor capability (S0/G3); the latter stays
- * opt-in so hosts feature-detect it instead of assuming it. Hosts that also need a host-specific run-state port (Mona's
- * AgentRunStateStore) compose or decorate this store on their side; that
- * port deliberately does not belong to the public package.
+ * opt-in so hosts feature-detect it instead of assuming it. Hosts that
+ * also need a host-specific run-state port compose or decorate this
+ * store on their side; that port deliberately does not belong to
+ * the public package.
  */
 final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReaderInterface
 {
