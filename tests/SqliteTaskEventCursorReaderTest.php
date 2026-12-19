@@ -199,10 +199,12 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
     #[Test]
     public function unknownTaskIsTaskNotFoundForBothOperations(): void
     {
-        foreach ([
+        foreach (
+            [
             fn () => $this->store->eventsAfter('missing', 0, 10),
             fn () => $this->store->snapshotWithCursor('missing'),
-        ] as $call) {
+            ] as $call
+        ) {
             try {
                 $call();
                 self::fail('expected A2aError');
@@ -388,7 +390,9 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
     public function eventsAfterNeverCallsHistoryHydratingGet(): void
     {
         $this->store->appendEvent('t-1', new ExecutionEvent(
-            't-1', 'ctx-1', ExecutionEventType::Working,
+            't-1',
+            'ctx-1',
+            ExecutionEventType::Working,
             state: A2aTaskState::Working,
         ));
 
@@ -403,7 +407,9 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
     public function snapshotWithCursorNeverCallsHistoryHydratingGet(): void
     {
         $this->store->appendEvent('t-1', new ExecutionEvent(
-            't-1', 'ctx-1', ExecutionEventType::Working,
+            't-1',
+            'ctx-1',
+            ExecutionEventType::Working,
             state: A2aTaskState::Working,
         ));
 
@@ -433,7 +439,8 @@ final class GetCallSpy
 
     public function __construct(
         private SqliteTaskStore $store,
-    ) {}
+    ) {
+    }
 
     public function get(string $taskId): \A2aForge\Core\TaskRecord
     {
