@@ -2,7 +2,7 @@
     "name": "a2a-forge/storage-sqlite",
     "description": "SQLite/PDO implementation of the A2A Forge CORE task-store contract (A2aForge\\Core\\TaskStoreInterface): durable, multi-process task persistence with atomic claiming, leases, append-only history and idempotent submission.",
     "type": "library",
-    "license": "MIT",
+    "license": "Apache-2.0",
     "keywords": [
         "a2a",
         "agent2agent",
