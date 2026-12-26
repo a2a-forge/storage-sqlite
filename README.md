@@ -13,7 +13,7 @@ thing they share is this file.
 - PHP >= 8.3
 - `ext-pdo`
 - `ext-pdo_sqlite`
-- `a2a-forge/core` ^1.0
+- `a2a-forge/core` ^2.0
 
 No PSR packages, no framework, and no database abstraction library are
 required — the store speaks PDO directly.
@@ -23,10 +23,10 @@ required — the store speaks PDO directly.
 From Packagist:
 
 ```bash
-composer require a2a-forge/storage-sqlite:^1.0
+composer require a2a-forge/storage-sqlite:^2.0
 ```
 
-During monorepo development (before the 1.0.0 tag), reference
+During monorepo development (before the 2.0.0 tag), reference
 the in-tree packages with path repositories:
 
 ```json
@@ -36,8 +36,8 @@ the in-tree packages with path repositories:
         {"type": "path", "url": "/path/to/a2a-forge/packages/storage-sqlite", "options": {"symlink": true}}
     ],
     "require": {
-        "a2a-forge/core": "^1.0",
-        "a2a-forge/storage-sqlite": "^1.0"
+        "a2a-forge/core": "^2.0",
+        "a2a-forge/storage-sqlite": "^2.0"
     }
 }
 ```
