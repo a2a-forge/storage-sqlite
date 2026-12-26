@@ -105,7 +105,7 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
     {
         try {
             $this->pdo()->prepare(
-                 'INSERT INTO a2a_tasks
+                'INSERT INTO a2a_tasks
                      (task_id, context_id, state, agent_id, input, text, error, model,
                       created_at, updated_at, worker_id, lease_expires_at, attempts,
                       cancel_requested_at, message_id, completed_at, metadata, artifacts)
