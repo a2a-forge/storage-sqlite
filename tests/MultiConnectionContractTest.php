@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace A2aForge\Storage\Sqlite\Tests;
 
 use A2aForge\Core\AgentExecutorInterface;
-use A2aForge\Core\A2aMessage;
-use A2aForge\Core\A2aTaskState;
+use A2aForge\Core\Message;
+use A2aForge\Core\TaskState;
 use A2aForge\Core\ExecutionEvent;
 use A2aForge\Core\ExecutionEventSink;
 use A2aForge\Core\ExecutionEventType;
@@ -77,14 +77,14 @@ final class MultiConnectionContractTest extends TestCase
                 type: ExecutionEventType::Working,
                 taskId: 'shared-1',
                 contextId: 'ctx',
-                state: A2aTaskState::Working,
+                state: TaskState::Working,
                 metadata: ['origin' => 'a', 'n' => $i],
             ));
             $b->appendEvent('shared-1', new ExecutionEvent(
                 type: ExecutionEventType::Working,
                 taskId: 'shared-1',
                 contextId: 'ctx',
-                state: A2aTaskState::Working,
+                state: TaskState::Working,
                 metadata: ['origin' => 'b', 'n' => $i],
             ));
         }
@@ -109,24 +109,24 @@ final class MultiConnectionContractTest extends TestCase
         $service = new TaskExecutionService($this->completingExecutor(), $store, null, 'echo-agent');
 
         $submitted = $service->submit(new ExecutionRequest(
-            A2aMessage::text('hello', 'ctx-1', 'm-1'),
+            Message::text('hello', 'ctx-1', 'm-1'),
             taskId: 't-1',
         ));
-        self::assertSame(A2aTaskState::Submitted, $submitted->state);
-        self::assertSame(A2aTaskState::Submitted, (new SqliteTaskStore($this->path))->get('t-1')->state);
+        self::assertSame(TaskState::Submitted, $submitted->state);
+        self::assertSame(TaskState::Submitted, (new SqliteTaskStore($this->path))->get('t-1')->state);
 
         $claimed = $store->claimNext('worker-1');
         self::assertNotNull($claimed);
 
         $done = $service->executeRecord($claimed);
-        self::assertSame(A2aTaskState::Completed, $done->state);
-        self::assertSame(A2aTaskState::Completed, (new SqliteTaskStore($this->path))->get('t-1')->state);
+        self::assertSame(TaskState::Completed, $done->state);
+        self::assertSame(TaskState::Completed, (new SqliteTaskStore($this->path))->get('t-1')->state);
 
         // Idempotent submission: the same message id never creates a second
         // task, even through a fresh connection.
         $fresh  = new SqliteTaskStore($this->path);
         $again  = (new TaskExecutionService($this->completingExecutor(), $fresh, null, 'echo-agent'))
-            ->submit(new ExecutionRequest(A2aMessage::text('hello again', 'ctx-1', 'm-1'), taskId: 't-other'));
+            ->submit(new ExecutionRequest(Message::text('hello again', 'ctx-1', 'm-1'), taskId: 't-other'));
         self::assertSame('t-1', $again->taskId);
         self::assertSame('t-1', $fresh->findByMessageId('m-1')?->taskId);
     }
@@ -140,8 +140,8 @@ final class MultiConnectionContractTest extends TestCase
                 return new ExecutionResult(
                     taskId: (string) $request->taskId,
                     contextId: $request->message->contextId,
-                    state: A2aTaskState::Completed,
-                    messages: [A2aMessage::text('done', $request->message->contextId)],
+                    state: TaskState::Completed,
+                    messages: [Message::text('done', $request->message->contextId)],
                 );
             }
         };

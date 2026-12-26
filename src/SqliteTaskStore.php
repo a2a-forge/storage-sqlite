@@ -6,7 +6,7 @@ namespace A2aForge\Storage\Sqlite;
 
 use DateTimeImmutable;
 use A2aForge\Core\A2aError;
-use A2aForge\Core\A2aTaskState;
+use A2aForge\Core\TaskState;
 use A2aForge\Core\ExecutionEvent;
 use A2aForge\Core\ExecutionEventType;
 use A2aForge\Core\ExecutionResult;
@@ -21,10 +21,6 @@ use PDO;
 use PDOException;
 use Throwable;
 
-use function array_filter;
-use function array_flip;
-use function array_intersect_key;
-use function array_keys;
 use function array_merge;
 use function chmod;
 use function dirname;
@@ -68,7 +64,7 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
 
     private const COLUMNS = 'task_id, context_id, state, agent_id, input, text, error, model,
         created_at, updated_at, worker_id, lease_expires_at, attempts, cancel_requested_at,
-        message_id, completed_at, metadata';
+        message_id, completed_at, metadata, artifacts';
 
     private ?PDO $pdo = null;
 
@@ -93,7 +89,7 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
         $this->insert(new TaskRecord(
             taskId: $taskId,
             contextId: $contextId,
-            state: A2aTaskState::Submitted,
+            state: TaskState::Submitted,
             agentId: $agentId,
             input: $input,
             messageId: $messageId,
@@ -109,14 +105,14 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
     {
         try {
             $this->pdo()->prepare(
-                'INSERT INTO a2a_tasks
-                    (task_id, context_id, state, agent_id, input, text, error, model,
-                     created_at, updated_at, worker_id, lease_expires_at, attempts,
-                     cancel_requested_at, message_id, completed_at, metadata)
-                 VALUES
-                    (:task_id, :context_id, :state, :agent_id, :input, :text, :error, :model,
-                     :created_at, :updated_at, :worker_id, :lease_expires_at, :attempts,
-                     :cancel_requested_at, :message_id, :completed_at, :metadata)',
+                 'INSERT INTO a2a_tasks
+                     (task_id, context_id, state, agent_id, input, text, error, model,
+                      created_at, updated_at, worker_id, lease_expires_at, attempts,
+                      cancel_requested_at, message_id, completed_at, metadata, artifacts)
+                  VALUES
+                     (:task_id, :context_id, :state, :agent_id, :input, :text, :error, :model,
+                      :created_at, :updated_at, :worker_id, :lease_expires_at, :attempts,
+                      :cancel_requested_at, :message_id, :completed_at, :metadata, :artifacts)',
             )->execute($record->toRow());
         } catch (PDOException $e) {
             if ($this->isUniqueViolation($e)) {
@@ -232,7 +228,7 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
                     error: $result->error?->getMessage(),
                     metadata: $result->metadata,
                     completedAt: $result->state->isTerminal() ? TaskRecord::now() : null,
-                    artifacts: $result->artifacts,
+                    artifacts: $result->artifacts ?? [],
                 );
                 $this->insert($created);
 
@@ -247,9 +243,19 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
 
             // E2 §1: the service merges the result metadata delta into the
             // record on save (delegation correlation keys must survive).
+            $mergedMetadata = $current->metadata;
+            if ($mergedMetadata instanceof \stdClass && $result->metadata instanceof \stdClass) {
+                foreach (get_object_vars($result->metadata) as $k => $v) {
+                    $mergedMetadata->{$k} = $v;
+                }
+            } elseif (is_array($mergedMetadata) && is_array($result->metadata)) {
+                $mergedMetadata = array_merge($mergedMetadata, $result->metadata);
+            } else {
+                $mergedMetadata = $result->metadata;
+            }
             $advanced = $current
                 ->advanceTo($result->state, $result->text(), $result->error?->getMessage())
-                ->with(metadata: array_merge($current->metadata, $result->metadata));
+                ->with(metadata: $mergedMetadata, artifacts: $result->artifacts !== [] ? $result->artifacts : $current->artifacts);
 
             $this->update($result->taskId, static fn (): TaskRecord => $advanced);
 
@@ -276,7 +282,7 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
      * @throws A2aError
      */
     #[Override]
-    public function transition(string $taskId, A2aTaskState $next, string $text = '', ?string $error = null): TaskRecord
+    public function transition(string $taskId, TaskState $next, string $text = '', ?string $error = null): TaskRecord
     {
         return $this->transaction(function () use ($taskId, $next, $text, $error): TaskRecord {
             $current = $this->get($taskId);
@@ -330,7 +336,7 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
         }
 
         if ($event->artifact !== null) {
-            $data['artifact'] = $event->artifact;
+            $data['artifact'] = \A2aForge\Core\ArtifactJsonCodec::encode($event->artifact);
             if ($event->artifactAppend) {
                 $data['artifactAppend'] = true;
             }
@@ -411,7 +417,7 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
 
             $events[] = [
                 'type' => is_string($type) ? $type : 'event',
-                'data' => $this->stringKeyed(is_array($decoded) ? $decoded : []),
+                'data' => $decoded,
                 'at'   => is_string($at) ? $at : '',
             ];
         }
@@ -428,12 +434,11 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
      */
     private function stringKeyed(array $map): array
     {
-        $stringKeys = array_filter(array_keys($map), 'is_string');
-
-        /** @var array<string, mixed> $stringKeyed */
-        $stringKeyed = array_intersect_key($map, array_flip($stringKeys));
-
-        return $stringKeyed;
+        $result = [];
+        foreach ($map as $key => $value) {
+            $result[(string) $key] = $value;
+        }
+        return $result;
     }
 
     /**
@@ -559,8 +564,8 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
             // Unclaimed work can be canceled outright. Claimed work is left to
             // the worker: it may be mid-execution, and the spec is explicit
             // that cancellation is best-effort.
-            if ($this->get($taskId)->state === A2aTaskState::Submitted) {
-                return $this->transition($taskId, A2aTaskState::Canceled);
+            if ($this->get($taskId)->state === TaskState::Submitted) {
+                return $this->transition($taskId, TaskState::Canceled);
             }
 
             return $this->get($taskId);
@@ -604,9 +609,9 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
                 self::COLUMNS,
             ));
             $stmt->execute([
-                'submitted'        => A2aTaskState::Submitted->value,
+                'submitted'        => TaskState::Submitted->value,
                 'submitted_legacy' => 'submitted',
-                'working'          => A2aTaskState::Working->value,
+                'working'          => TaskState::Working->value,
                 'working_legacy'   => 'working',
                 'now'              => $now,
             ]);
@@ -630,7 +635,7 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
                    AND (worker_id IS :prior_worker OR worker_id = :worker)',
             );
             $cas->execute([
-                'working'      => A2aTaskState::Working->value,
+                'working'      => TaskState::Working->value,
                 'worker'       => $workerId,
                 'lease'        => $leaseEnd,
                 'now'          => $now,
@@ -662,7 +667,7 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
             'now'            => TaskRecord::now(),
             'task_id'        => $taskId,
             'worker'         => $workerId,
-            'working'        => A2aTaskState::Working->value,
+            'working'        => TaskState::Working->value,
             'working_legacy' => 'working',
         ]);
 
@@ -681,11 +686,12 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
         $stmt = $this->pdo()->prepare(
             'UPDATE a2a_tasks
              SET context_id = :context_id, state = :state, agent_id = :agent_id, input = :input,
-                 text = :text, error = :error, model = :model, updated_at = :updated_at,
-                 worker_id = :worker_id, lease_expires_at = :lease_expires_at,
-                 attempts = :attempts, cancel_requested_at = :cancel_requested_at,
-                 message_id = :message_id, completed_at = :completed_at, metadata = :metadata
-             WHERE task_id = :task_id',
+                  text = :text, error = :error, model = :model, updated_at = :updated_at,
+                  worker_id = :worker_id, lease_expires_at = :lease_expires_at,
+                  attempts = :attempts, cancel_requested_at = :cancel_requested_at,
+                  message_id = :message_id, completed_at = :completed_at, metadata = :metadata,
+                  artifacts = :artifacts
+              WHERE task_id = :task_id',
         );
 
         // created_at is written once at creation; the UPDATE has no such
@@ -800,10 +806,10 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
             );
 
             $stmt->execute([
-                'completed'        => A2aTaskState::Completed->value,
-                'failed'           => A2aTaskState::Failed->value,
-                'canceled'         => A2aTaskState::Canceled->value,
-                'rejected'         => A2aTaskState::Rejected->value,
+                'completed'        => TaskState::Completed->value,
+                'failed'           => TaskState::Failed->value,
+                'canceled'         => TaskState::Canceled->value,
+                'rejected'         => TaskState::Rejected->value,
                 'completed_legacy' => 'completed',
                 'failed_legacy'    => 'failed',
                 'canceled_legacy'  => 'canceled',
@@ -915,10 +921,11 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
                 lease_expires_at    TEXT NULL,
                 attempts            INTEGER NOT NULL DEFAULT 0,
                 cancel_requested_at TEXT NULL,
-                message_id          TEXT NULL,
-                completed_at        TEXT NULL,
-                metadata            TEXT NULL
-            )',
+                 message_id          TEXT NULL,
+                 completed_at        TEXT NULL,
+                 metadata            TEXT NULL,
+                 artifacts           TEXT NULL
+             )',
         );
 
         // The claim query filters on state, lease and ordering, so index the
@@ -986,6 +993,10 @@ final class SqliteTaskStore implements TaskStoreInterface, TaskEventCursorReader
 
         if (! isset($existing['completed_at'])) {
             $pdo->exec('ALTER TABLE a2a_tasks ADD COLUMN completed_at TEXT NULL');
+        }
+
+        if (! isset($existing['artifacts'])) {
+            $pdo->exec('ALTER TABLE a2a_tasks ADD COLUMN artifacts TEXT NULL');
         }
     }
 }
