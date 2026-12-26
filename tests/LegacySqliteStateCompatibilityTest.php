@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace A2aForge\Storage\Sqlite\Tests;
 
-use A2aForge\Core\A2aTaskState;
+use A2aForge\Core\TaskState;
 use A2aForge\Core\TaskRecord;
 use A2aForge\Storage\Sqlite\SqliteTaskStore;
 use InvalidArgumentException;
@@ -51,7 +51,7 @@ final class LegacySqliteStateCompatibilityTest extends TestCase
 
         $record = $store->get('legacy-1');
 
-        self::assertSame(A2aTaskState::Working, $record->state);
+        self::assertSame(TaskState::Working, $record->state);
     }
 
     #[Test]
@@ -66,28 +66,28 @@ final class LegacySqliteStateCompatibilityTest extends TestCase
 
         $record = $store->get('legacy-2');
 
-        self::assertSame(A2aTaskState::Working, $record->state);
+        self::assertSame(TaskState::Working, $record->state);
     }
 
     /**
      * E2 §4 acceptance (i): every legacy kernel vocabulary value reads
      * back as its native equivalent through a fresh store instance.
      *
-     * @return iterable<string, array{string, A2aTaskState}>
+     * @return iterable<string, array{string, TaskState}>
      */
     public static function legacyStateProvider(): iterable
     {
-        yield 'submitted'      => ['submitted', A2aTaskState::Submitted];
-        yield 'working'        => ['working', A2aTaskState::Working];
-        yield 'input_required' => ['input_required', A2aTaskState::InputRequired];
-        yield 'completed'      => ['completed', A2aTaskState::Completed];
-        yield 'failed'         => ['failed', A2aTaskState::Failed];
-        yield 'canceled'       => ['canceled', A2aTaskState::Canceled];
+        yield 'submitted'      => ['submitted', TaskState::Submitted];
+        yield 'working'        => ['working', TaskState::Working];
+        yield 'input_required' => ['input_required', TaskState::InputRequired];
+        yield 'completed'      => ['completed', TaskState::Completed];
+        yield 'failed'         => ['failed', TaskState::Failed];
+        yield 'canceled'       => ['canceled', TaskState::Canceled];
     }
 
     #[Test]
     #[DataProvider('legacyStateProvider')]
-    public function everyLegacyKernelStateRemainsReadable(string $raw, A2aTaskState $expected): void
+    public function everyLegacyKernelStateRemainsReadable(string $raw, TaskState $expected): void
     {
         $store = $this->storeWithState('legacy-vocab', $raw);
 
@@ -99,18 +99,18 @@ final class LegacySqliteStateCompatibilityTest extends TestCase
      * Rejected, AuthRequired and Unspecified — reads back losslessly
      * through a fresh store instance.
      *
-     * @return iterable<string, array{A2aTaskState}>
+     * @return iterable<string, array{TaskState}>
      */
     public static function nativeStateProvider(): iterable
     {
-        foreach (A2aTaskState::cases() as $state) {
+        foreach (TaskState::cases() as $state) {
             yield $state->name => [$state];
         }
     }
 
     #[Test]
     #[DataProvider('nativeStateProvider')]
-    public function everyNativeProtocolStateRoundTrips(A2aTaskState $expected): void
+    public function everyNativeProtocolStateRoundTrips(TaskState $expected): void
     {
         $store = $this->storeWithState('native-vocab', $expected->value);
 
@@ -127,8 +127,8 @@ final class LegacySqliteStateCompatibilityTest extends TestCase
     {
         $store = new SqliteTaskStore($this->path);
         $store->create('native-1', 'ctx-1', 'chat-agent', 'hello', null, ['k' => 'v']);
-        $store->transition('native-1', A2aTaskState::Working);
-        $store->transition('native-1', A2aTaskState::Completed, 'done');
+        $store->transition('native-1', TaskState::Working);
+        $store->transition('native-1', TaskState::Completed, 'done');
 
         $pdo  = new PDO('sqlite:' . $this->path);
         $rows = $pdo->query('SELECT state FROM a2a_tasks')->fetchAll(PDO::FETCH_COLUMN);
@@ -137,7 +137,7 @@ final class LegacySqliteStateCompatibilityTest extends TestCase
 
         $reloaded = (new SqliteTaskStore($this->path))->get('native-1');
 
-        self::assertSame(A2aTaskState::Completed, $reloaded->state);
+        self::assertSame(TaskState::Completed, $reloaded->state);
         self::assertSame('done', $reloaded->text);
         self::assertSame('hello', $reloaded->input);
         self::assertSame(['k' => 'v'], $reloaded->metadata);

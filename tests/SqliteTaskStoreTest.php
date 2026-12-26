@@ -6,10 +6,11 @@ namespace A2aForge\Storage\Sqlite\Tests;
 
 use DateTimeImmutable;
 use A2aForge\Core\A2aError;
+use A2aForge\Core\Message;
+use A2aForge\Core\Role;
 use A2aForge\Core\TaskRecord;
 use A2aForge\Storage\Sqlite\SqliteTaskStore;
-use A2aForge\Core\A2aMessage;
-use A2aForge\Core\A2aTaskState;
+use A2aForge\Core\TaskState;
 use A2aForge\Core\ExecutionEvent;
 use A2aForge\Core\ExecutionEventType;
 use A2aForge\Core\ExecutionResult;
@@ -61,11 +62,11 @@ final class SqliteTaskStoreTest extends TestCase
             'INSERT INTO a2a_tasks
                 (task_id, context_id, state, agent_id, input, text, error, model,
                  created_at, updated_at, worker_id, lease_expires_at, attempts,
-                 cancel_requested_at, message_id, completed_at, metadata)
+                 cancel_requested_at, message_id, completed_at, metadata, artifacts)
              VALUES
                 (:task_id, :context_id, :state, :agent_id, :input, :text, :error, :model,
                  :created_at, :updated_at, :worker_id, :lease_expires_at, :attempts,
-                 :cancel_requested_at, :message_id, :completed_at, :metadata)',
+                 :cancel_requested_at, :message_id, :completed_at, :metadata, :artifacts)',
         );
         $stmt->execute($record->toRow());
 
@@ -80,7 +81,7 @@ final class SqliteTaskStoreTest extends TestCase
         return new TaskRecord(
             $taskId,
             'ctx',
-            A2aTaskState::Submitted,
+            TaskState::Submitted,
             'chat-agent',
             'hi',
             createdAt: $createdAt,
@@ -139,7 +140,7 @@ final class SqliteTaskStoreTest extends TestCase
         $claimed = (new SqliteTaskStore($this->path))->claimNext('worker-a', 60);
 
         self::assertNotNull($claimed);
-        self::assertSame(A2aTaskState::Working, $claimed->state);
+        self::assertSame(TaskState::Working, $claimed->state);
         self::assertSame('worker-a', $claimed->workerId);
 
         // A second store object sees the claim, so the lease really is shared.
@@ -201,9 +202,9 @@ final class SqliteTaskStoreTest extends TestCase
         $this->insertRecord($this->submitted('t1'));
         $this->store->claimNext('worker-a', 60);
 
-        $done = $this->store->transition('t1', A2aTaskState::Completed, 'answer');
+        $done = $this->store->transition('t1', TaskState::Completed, 'answer');
 
-        self::assertSame(A2aTaskState::Completed, $done->state);
+        self::assertSame(TaskState::Completed, $done->state);
         self::assertSame('answer', $done->text);
         self::assertNull($done->workerId);
         self::assertNull($done->leaseExpiresAt);
@@ -214,16 +215,16 @@ final class SqliteTaskStoreTest extends TestCase
     {
         $this->insertRecord($this->submitted('t1'));
         $this->store->claimNext('worker-a', 60);
-        $this->store->transition('t1', A2aTaskState::Completed, 'answer');
+        $this->store->transition('t1', TaskState::Completed, 'answer');
 
         try {
-            $this->store->transition('t1', A2aTaskState::Working);
+            $this->store->transition('t1', TaskState::Working);
             self::fail('expected the state machine to reject the transition');
         } catch (InvalidStateTransitionException) {
             // expected
         }
 
-        self::assertSame(A2aTaskState::Completed, $this->store->get('t1')->state);
+        self::assertSame(TaskState::Completed, $this->store->get('t1')->state);
     }
 
     #[Test]
@@ -330,7 +331,7 @@ final class SqliteTaskStoreTest extends TestCase
         $store->requestCancel('t1');
 
         self::assertSame([], $store->history('t1'));
-        self::assertSame(A2aTaskState::Canceled, $store->get('t1')->state);
+        self::assertSame(TaskState::Canceled, $store->get('t1')->state);
     }
 
     #[Test]
@@ -338,7 +339,7 @@ final class SqliteTaskStoreTest extends TestCase
     {
         $this->insertRecord($this->submitted('t1'));
 
-        self::assertSame(A2aTaskState::Canceled, $this->store->requestCancel('t1')->state);
+        self::assertSame(TaskState::Canceled, $this->store->requestCancel('t1')->state);
         self::assertTrue($this->store->isCancelRequested('t1'));
     }
 
@@ -348,11 +349,11 @@ final class SqliteTaskStoreTest extends TestCase
         $this->insertRecord($this->submitted('t1'));
         $this->store->claimNext('worker-a', 60);
 
-        self::assertSame(A2aTaskState::Working, $this->store->requestCancel('t1')->state);
+        self::assertSame(TaskState::Working, $this->store->requestCancel('t1')->state);
         self::assertTrue($this->store->isCancelRequested('t1'));
 
         // The worker's own transition is what makes it terminal.
-        self::assertSame(A2aTaskState::Canceled, $this->store->transition('t1', A2aTaskState::Canceled)->state);
+        self::assertSame(TaskState::Canceled, $this->store->transition('t1', TaskState::Canceled)->state);
     }
 
     #[Test]
@@ -411,7 +412,7 @@ final class SqliteTaskStoreTest extends TestCase
     {
         $this->insertRecord($this->submitted('t1'));
         $this->store->claimNext('worker-a', 60);
-        $this->store->transition('t1', A2aTaskState::Completed, 'done');
+        $this->store->transition('t1', TaskState::Completed, 'done');
 
         self::assertNull($this->store->claimNext('worker-b', 60));
     }
@@ -448,7 +449,7 @@ final class SqliteTaskStoreTest extends TestCase
 
         self::assertNotNull($claimed);
         self::assertSame('rescuer', $claimed->workerId);
-        self::assertSame(A2aTaskState::Working, $claimed->state);
+        self::assertSame(TaskState::Working, $claimed->state);
         self::assertSame(2, $claimed->attempts);
         self::assertArrayHasKey('resume_messages', $claimed->metadata);
         self::assertArrayHasKey('delegation_id', $claimed->metadata);
@@ -478,25 +479,25 @@ final class SqliteTaskStoreTest extends TestCase
             new ExecutionResult(
                 't1',
                 'ctx',
-                A2aTaskState::Completed,
-                messages: [new A2aMessage('m1', 'ctx', [['text' => 'text']], 'agent')],
+                TaskState::Completed,
+                messages: [new Message('m1', Role::Agent, [['text' => 'text']], 'ctx')],
             ),
             'chat-agent',
         );
 
-        self::assertSame(A2aTaskState::Completed, $created->state);
+        self::assertSame(TaskState::Completed, $created->state);
         self::assertSame('text', $created->text);
 
         $this->insertRecord($this->submitted('t2'));
         $advanced = $this->store->saveResult(new ExecutionResult(
             't2',
             'ctx',
-            A2aTaskState::Completed,
-            messages: [new A2aMessage('m2', 'ctx', [['text' => 'two']], 'agent')],
+            TaskState::Completed,
+            messages: [new Message('m2', Role::Agent, [['text' => 'two']], 'ctx')],
         ), 'chat-agent');
 
         // submitted -> working -> completed
-        self::assertSame(A2aTaskState::Completed, $advanced->state);
+        self::assertSame(TaskState::Completed, $advanced->state);
     }
 
     #[Test]
@@ -516,8 +517,8 @@ final class SqliteTaskStoreTest extends TestCase
     public function purgingRemovesTerminalTasksPastTheRetentionWindow(): void
     {
         $this->insertRecord($this->finished('old-completed', $this->daysAgo(40)));
-        $this->insertRecord($this->finished('old-failed', $this->daysAgo(40), A2aTaskState::Failed));
-        $this->insertRecord($this->finished('old-canceled', $this->daysAgo(40), A2aTaskState::Canceled));
+        $this->insertRecord($this->finished('old-failed', $this->daysAgo(40), TaskState::Failed));
+        $this->insertRecord($this->finished('old-canceled', $this->daysAgo(40), TaskState::Canceled));
 
         self::assertSame(3, $this->store->purgeExpiredTerminalTasks(30));
 
@@ -545,7 +546,7 @@ final class SqliteTaskStoreTest extends TestCase
     {
         $this->insertRecord($this->working('long-running', $this->daysAgo(90)));
         $this->insertRecord($this->submitted('never-claimed', createdAt: $this->daysAgo(90)));
-        $this->insertRecord($this->working('awaiting-input', $this->daysAgo(90), A2aTaskState::InputRequired));
+        $this->insertRecord($this->working('awaiting-input', $this->daysAgo(90), TaskState::InputRequired));
 
         self::assertSame(0, $this->store->purgeExpiredTerminalTasks(1));
 
@@ -579,7 +580,7 @@ final class SqliteTaskStoreTest extends TestCase
         $this->insertRecord($this->finished('with-events', $this->daysAgo(40)));
         $store->appendEvent(
             'with-events',
-            new ExecutionEvent('with-events', 'ctx', ExecutionEventType::Completed, state: A2aTaskState::Completed),
+            new ExecutionEvent('with-events', 'ctx', ExecutionEventType::Completed, state: TaskState::Completed),
         );
 
         self::assertCount(1, $store->history('with-events'));
@@ -597,7 +598,7 @@ final class SqliteTaskStoreTest extends TestCase
         $this->insertRecord($this->finished('survivor', $this->daysAgo(2)));
         $this->store->appendEvent(
             'survivor',
-            new ExecutionEvent('survivor', 'ctx', ExecutionEventType::Completed, state: A2aTaskState::Completed),
+            new ExecutionEvent('survivor', 'ctx', ExecutionEventType::Completed, state: TaskState::Completed),
         );
 
         $this->store->purgeExpiredTerminalTasks(30);
@@ -644,11 +645,11 @@ final class SqliteTaskStoreTest extends TestCase
 
         // submitted -> completed is not a legal direct edge; the normal path
         // goes through working, which is what a real run does.
-        $this->store->transition('stamped', A2aTaskState::Working);
+        $this->store->transition('stamped', TaskState::Working);
 
         self::assertNull($this->store->get('stamped')->completedAt);
 
-        $done = $this->store->transition('stamped', A2aTaskState::Completed, 'ok');
+        $done = $this->store->transition('stamped', TaskState::Completed, 'ok');
 
         self::assertNotNull($done->completedAt);
         self::assertSame($done->completedAt, $this->store->get('stamped')->completedAt);
@@ -662,7 +663,7 @@ final class SqliteTaskStoreTest extends TestCase
     private function finished(
         string $taskId,
         string $completedAt,
-        A2aTaskState $state = A2aTaskState::Completed,
+        TaskState $state = TaskState::Completed,
         string $createdAt = '',
     ): TaskRecord {
         return new TaskRecord(
@@ -679,7 +680,7 @@ final class SqliteTaskStoreTest extends TestCase
     private function working(
         string $taskId,
         string $createdAt,
-        A2aTaskState $state = A2aTaskState::Working,
+        TaskState $state = TaskState::Working,
     ): TaskRecord {
         return new TaskRecord(
             $taskId,

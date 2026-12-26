@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace A2aForge\Storage\Sqlite\Tests;
 
 use A2aForge\Core\A2aError;
-use A2aForge\Core\A2aMessage;
-use A2aForge\Core\A2aTaskState;
+use A2aForge\Core\Artifact;
+use A2aForge\Core\DataPart;
+use A2aForge\Core\Message;
+use A2aForge\Core\RawFilePart;
+use A2aForge\Core\Role;
+use A2aForge\Core\TaskState;
+use A2aForge\Core\TextPart;
 use A2aForge\Core\ExecutionEvent;
 use A2aForge\Core\ExecutionEventType;
 use A2aForge\Storage\Sqlite\SqliteTaskStore;
@@ -57,7 +62,7 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
             't-1',
             'ctx-1',
             ExecutionEventType::Working,
-            state: A2aTaskState::Working,
+            state: TaskState::Working,
             sequence: 7,
             metadata: ['phase' => 'retrieve'],
         ));
@@ -65,21 +70,25 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
             't-1',
             'ctx-1',
             ExecutionEventType::Message,
-            message: A2aMessage::text('hello world', 'ctx-1'),
+            message: Message::text('hello world', 'ctx-1'),
             sequence: 8,
         ));
         $this->store->appendEvent('t-1', new ExecutionEvent(
             't-1',
             'ctx-1',
             ExecutionEventType::ArtifactUpdate,
-            artifact: ['artifactId' => 'a-1', 'name' => 'report', 'parts' => [['text' => 'body']]],
+            artifact: new Artifact(
+                artifactId: 'a-1',
+                name: 'report',
+                parts: [new TextPart('body')],
+            ),
             sequence: 9,
         ));
         $this->store->appendEvent('t-1', new ExecutionEvent(
             't-1',
             'ctx-1',
             ExecutionEventType::Completed,
-            state: A2aTaskState::Completed,
+            state: TaskState::Completed,
             sequence: 10,
         ));
 
@@ -87,12 +96,12 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
 
         self::assertSame(4, $page->databaseCursor);
         self::assertCount(4, $page->events);
-        self::assertSame(A2aTaskState::Working, $page->events[0]->state);
+        self::assertSame(TaskState::Working, $page->events[0]->state);
         self::assertSame(7, $page->events[0]->sequence);
         self::assertSame('ctx-1', $page->events[0]->contextId);
         self::assertSame(['phase' => 'retrieve'], $page->events[0]->metadata);
         self::assertSame('hello world', $page->events[1]->message?->plainText());
-        self::assertSame('report', $page->events[2]->artifact['name']);
+        self::assertSame('report', $page->events[2]->artifact->name);
     }
 
     #[Test]
@@ -273,7 +282,7 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
             't-1',
             'ctx-1',
             ExecutionEventType::Working,
-            state: A2aTaskState::Working,
+            state: TaskState::Working,
             sequence: 2,
         ));
         $other->appendDiagnostic('t-1', 'listener_failure', ['hook' => 'event']);
@@ -281,7 +290,7 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
             't-1',
             'ctx-1',
             ExecutionEventType::Completed,
-            state: A2aTaskState::Completed,
+            state: TaskState::Completed,
             sequence: 3,
         ));
 
@@ -327,30 +336,33 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
     public function fileAndDataMessagePartsSurvivePersistedRoundTrip(): void
     {
         $parts = [
-            ['text' => 'see attachments'],
-            ['file' => ['bytes' => 'aGVsbG8=', 'mimeType' => 'text/plain', 'name' => 'hello.txt']],
-            ['data' => ['key' => 'value', 'count' => 3]],
+            new TextPart('see attachments'),
+            new RawFilePart('hello', null, 'hello.txt', 'text/plain'),
+            new DataPart(['key' => 'value', 'count' => 3]),
         ];
 
         $this->store->appendEvent('t-1', new ExecutionEvent(
             't-1',
             'ctx-1',
             ExecutionEventType::Message,
-            message: new A2aMessage('msg-1', 'ctx-1', $parts, 'agent'),
+            message: new Message('msg-1', Role::Agent, $parts, 'ctx-1'),
             sequence: 1,
         ));
         $this->store->appendEvent('t-1', new ExecutionEvent(
             't-1',
             'ctx-1',
             ExecutionEventType::ArtifactUpdate,
-            artifact: ['artifactId' => 'a-1', 'parts' => [['text' => 'chunk']]],
+            artifact: new Artifact(
+                artifactId: 'a-1',
+                parts: [new TextPart('chunk')],
+            ),
             sequence: 2,
             artifactAppend: true,
         ));
 
         $page = $this->store->eventsAfter('t-1', 0, 100);
 
-        self::assertSame($parts, $page->events[0]->message?->parts);
+        self::assertEquals($parts, $page->events[0]->message?->parts);
         self::assertTrue($page->events[1]->artifactAppend);
     }
 
@@ -393,7 +405,7 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
             't-1',
             'ctx-1',
             ExecutionEventType::Working,
-            state: A2aTaskState::Working,
+            state: TaskState::Working,
         ));
 
         $spy = new GetCallSpy($this->store);
@@ -410,7 +422,7 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
             't-1',
             'ctx-1',
             ExecutionEventType::Working,
-            state: A2aTaskState::Working,
+            state: TaskState::Working,
         ));
 
         $spy = new GetCallSpy($this->store);
@@ -426,7 +438,7 @@ final class SqliteTaskEventCursorReaderTest extends TestCase
             't-1',
             'ctx-1',
             ExecutionEventType::Working,
-            state: A2aTaskState::Working,
+            state: TaskState::Working,
             sequence: $sequence,
         ));
     }

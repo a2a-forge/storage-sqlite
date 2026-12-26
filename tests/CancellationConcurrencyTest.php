@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace A2aForge\Storage\Sqlite\Tests;
 
 use A2aForge\Core\A2aError;
-use A2aForge\Core\A2aMessage;
-use A2aForge\Core\A2aTaskState;
+use A2aForge\Core\Message;
+use A2aForge\Core\TaskState;
 use A2aForge\Core\AgentExecutorInterface;
 use A2aForge\Core\ExecutionEventSink;
 use A2aForge\Core\ExecutionRequest;
@@ -65,23 +65,23 @@ final class CancellationConcurrencyTest extends TestCase
 
         $done = $service->executeRecord($claimed);
 
-        self::assertSame(A2aTaskState::Canceled, $done->state);
+        self::assertSame(TaskState::Canceled, $done->state);
 
         // Both connections and a fresh third connection agree: exactly one
         // terminal outcome, Canceled, written once.
         $fresh = new SqliteTaskStore($this->path);
-        self::assertSame(A2aTaskState::Canceled, $fresh->get('t-1')->state);
-        self::assertSame(A2aTaskState::Canceled, $cancelling->get('t-1')->state);
+        self::assertSame(TaskState::Canceled, $fresh->get('t-1')->state);
+        self::assertSame(TaskState::Canceled, $cancelling->get('t-1')->state);
         self::assertNotNull($fresh->get('t-1')->completedAt);
 
         // No second terminal transition is possible from either connection.
         try {
-            $cancelling->transition('t-1', A2aTaskState::Completed);
+            $cancelling->transition('t-1', TaskState::Completed);
             self::fail('expected terminal state to be absorbing');
         } catch (InvalidStateTransitionException) {
         }
 
-        self::assertSame(A2aTaskState::Canceled, $fresh->get('t-1')->state);
+        self::assertSame(TaskState::Canceled, $fresh->get('t-1')->state);
         self::assertSame([], $fresh->history('t-1'));
     }
 
@@ -96,7 +96,7 @@ final class CancellationConcurrencyTest extends TestCase
 
         $done = $service->executeRecord($claimed);
 
-        self::assertSame(A2aTaskState::Completed, $done->state);
+        self::assertSame(TaskState::Completed, $done->state);
         self::assertSame('answer', $done->text);
 
         // The checkpoint has passed and Completed is committed: a cancel
@@ -110,7 +110,7 @@ final class CancellationConcurrencyTest extends TestCase
 
         $fresh = new SqliteTaskStore($this->path);
         $record = $fresh->get('t-1');
-        self::assertSame(A2aTaskState::Completed, $record->state);
+        self::assertSame(TaskState::Completed, $record->state);
         self::assertSame('answer', $record->text);
         self::assertSame([], $fresh->history('t-1'));
     }
@@ -120,7 +120,7 @@ final class CancellationConcurrencyTest extends TestCase
         $store->create('t-1', 'ctx', 'chat-agent', 'hi');
         $claimed = $store->claimNext('worker-1');
         self::assertNotNull($claimed);
-        self::assertSame(A2aTaskState::Working, $claimed->state);
+        self::assertSame(TaskState::Working, $claimed->state);
 
         return $claimed;
     }
@@ -143,8 +143,8 @@ final class CancellingExecutor implements AgentExecutorInterface
         return new ExecutionResult(
             (string) $request->taskId,
             $request->message->contextId,
-            A2aTaskState::Completed,
-            messages: [A2aMessage::text('answer', $request->message->contextId)],
+            TaskState::Completed,
+            messages: [Message::text('answer', $request->message->contextId)],
         );
     }
 }
@@ -158,8 +158,8 @@ final class CompletingExecutor implements AgentExecutorInterface
         return new ExecutionResult(
             (string) $request->taskId,
             $request->message->contextId,
-            A2aTaskState::Completed,
-            messages: [A2aMessage::text('answer', $request->message->contextId)],
+            TaskState::Completed,
+            messages: [Message::text('answer', $request->message->contextId)],
         );
     }
 }
